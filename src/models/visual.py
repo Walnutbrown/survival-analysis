@@ -82,3 +82,56 @@ plt.xticks(rotation=45)
 plt.grid(True)
 plt.tight_layout()
 plt.show()
+
+# 7. AFT 누적위험함수 (상대 시간 기준) 시각화
+aft_hazard = pd.read_csv("../../reports/monthly_aft_cumulative_hazard.csv")
+aft_hazard["time_relative"] = (
+    aft_hazard
+    .groupby("issue_month")["time"]
+    .transform(lambda x: x - x.min())
+)
+
+plt.figure(figsize=(12, 5))
+sns.lineplot(data=aft_hazard, x="time_relative", y="H(t)", hue="issue_month", palette="tab10")
+plt.title("Relative-Time AFT Estimated Cumulative Hazard")
+plt.xlabel("Relative Time from Each Month's Start")
+plt.ylabel("H(t)")
+plt.legend(title="Issue Month", bbox_to_anchor=(1.05, 1), loc='upper left')
+plt.tight_layout()
+plt.grid(True)
+plt.show()
+
+# 8. AFT 누적위험 변화량 (시간 1차 차분 기준)
+aft_delta = (
+    aft_hazard
+    .sort_values(["issue_month", "time"])
+    .groupby("issue_month")
+    .apply(lambda df: df["H(t)"].iloc[-1] - df["H(t)"].iloc[0])
+    .reset_index(name="delta")
+)
+plt.figure(figsize=(12, 5))
+plt.plot(aft_delta["issue_month"], aft_delta["delta"], marker='o', color='purple')
+plt.title("Monthly Increase in AFT Cumulative Hazard")
+plt.xlabel("Month")
+plt.ylabel("Δ AFT Hazard")
+plt.xticks(rotation=45)
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+# 9. AFT vs NA 누적위험 변화량 비교
+na_delta = pd.read_csv("../../reports/monthly_na_delta.csv")
+na_delta = na_delta.rename(columns={"month": "issue_month", "delta": "NA_Hazard_Delta"})
+merged_delta = pd.merge(aft_delta, na_delta, on="issue_month", how="inner")
+
+plt.figure(figsize=(12, 5))
+plt.plot(merged_delta["issue_month"], merged_delta["delta"], marker='o', label="AFT Hazard Δ", color='purple')
+plt.plot(merged_delta["issue_month"], merged_delta["NA_Hazard_Delta"], marker='s', label="NA Hazard Δ", color='orange')
+plt.title("AFT vs NA Cumulative Hazard Delta by Month")
+plt.xlabel("Month")
+plt.ylabel("Cumulative Hazard Increase")
+plt.legend()
+plt.xticks(rotation=45)
+plt.grid(True)
+plt.tight_layout()
+plt.show()
