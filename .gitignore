@@ -4,6 +4,12 @@
 *.pkl
 .DS_Store
 
+# Small, shareable evaluation reports are part of the portfolio artifact.
+!reports/
+!reports/*.csv
+!reports/figures/
+!reports/figures/*.png
+
 # 시크릿 파일 무시
 .env
 *.env
@@ -18,3 +24,4 @@ secrets/
 
 # Jupyter 자동 저장 디렉토리
 .ipynb_checkpoints/
+__pycache__/

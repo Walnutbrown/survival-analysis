@@ -377,4 +377,68 @@ cindex_df.to_csv("../../reports/monthly_cindex.csv", index=False)
 
 ibs_df = pd.DataFrame(ibs_records)
 ibs_df.to_csv("../../reports/monthly_ibs.csv", index=False)
-print("📁 월별 C-index 및 IBS 저장 완료")
+
+# --------------------------------------------------
+# 7) 월별 누적위험함수 추정 (XGBoost AFT 기반)
+# --------------------------------------------------
+from scipy.stats import norm
+import xgboost as xgb
+
+aft_hazard_records = []
+
+for i, month in enumerate(month_labels):
+    df_window = df[df["issue_month"] <= month]
+    if df_window.shape[0] < 300:
+        continue
+
+    X_window = df_window[features]
+    y_window = df_window[["T", "E"]]
+    y_lower = np.where(y_window["E"] == 1, y_window["T"], -np.inf)
+    y_upper = y_window["T"]
+
+    dtrain_window = xgb.DMatrix(data=X_window, label=y_upper)
+    dtrain_window.set_float_info("label_lower_bound", y_lower)
+    dtrain_window.set_float_info("label_upper_bound", y_upper)
+
+    params = {
+        "objective": "survival:aft",
+        "aft_loss_distribution": "extreme",
+        "aft_loss_distribution_scale": 1.0,
+        "learning_rate": 0.05,
+        "max_depth": 4,
+        "subsample": 0.8,
+        "colsample_bynode": 0.8,
+        "random_state": 42,
+        "nthread": -1,
+        "verbosity": 1
+    }
+
+    model_window = xgb.train(
+        params=params,
+        dtrain=dtrain_window,
+        num_boost_round=100
+    )
+
+    pred = model_window.predict(xgb.DMatrix(X_window))
+    sigma = params["aft_loss_distribution_scale"]
+    t_min = y_window["T"].min()
+    t_max = y_window["T"].max()
+    times = np.linspace(t_min, t_max * 0.999, 50)
+
+    estimate = np.zeros((len(pred), len(times)))
+    for j, t in enumerate(times):
+        estimate[:, j] = 1 - norm.cdf(np.log(t), loc=np.log(pred), scale=sigma)
+
+    survival_mean = estimate.mean(axis=0)
+    cumulative_hazard = -np.log(survival_mean)
+
+    for j, t in enumerate(times):
+        aft_hazard_records.append({
+            "issue_month": str(month),
+            "time": t,
+            "H(t)": cumulative_hazard[j]
+        })
+
+aft_hazard_df = pd.DataFrame(aft_hazard_records)
+aft_hazard_df.to_csv("../../reports/monthly_aft_cumulative_hazard.csv", index=False)
+print("📁 월별 AFT 누적위험함수 저장 완료: monthly_aft_cumulative_hazard.csv")
