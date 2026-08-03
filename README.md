@@ -27,7 +27,10 @@ data/
 ├── raw/                         # local source data; intentionally not committed
 ├── interim/                     # local survival table; intentionally not committed
 └── processed/                   # local feature matrices; intentionally not committed
-notebooks/01_EDA.ipynb           # exploratory analysis
+notebooks/
+├── 01_EDA.ipynb                 # exploratory analysis
+├── 02_survival_modeling.ipynb   # curated training entry point
+└── 03_evaluation_visualization.ipynb # monthly diagnostics
 src/data/                        # dataset construction and feature engineering
 src/models/train_.py             # survival training and monthly evaluation
 src/models/visual.py             # diagnostic and hazard visualizations
@@ -47,7 +50,10 @@ reports/
 1. Obtain the Lending Club source data and place it in `data/raw/`.
 2. Run the data-preparation scripts under `src/data/`.
 3. Run `src/models/train_.py` to generate monthly evaluation reports.
-4. Run `src/models/visual.py` to render the saved diagnostics.
+4. Open notebooks `01` through `03` from the repository root to inspect the workflow and reports.
+5. Run `src/models/visual.py` to render the saved diagnostics.
+
+Install the environment with `pip install -r requirements.txt`.
 
 The raw/intermediate files are excluded from GitHub because they are large loan-level datasets. The small report CSVs are committed so a reviewer can inspect the results without downloading the full data.
 
