@@ -3,6 +3,7 @@ import pandas as pd
 from lifelines import NelsonAalenFitter
 import warnings
 import shap
+from survival_utils import aft_survival_probability, make_aft_bounds
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
@@ -16,17 +17,18 @@ df = pd.read_parquet(DATA_PATH)
 df["issue_d"] = pd.to_datetime(df["issue_d"], errors="coerce")
 df["last_pymnt_d"] = pd.to_datetime(df["last_pymnt_d"], errors="coerce")
 
-# 결측항 제거  
+# 결측항 제거
 print(f"issue_d NaT 개수: {df['issue_d'].isna().sum()}")
 print(f"last_pymnt_d NaT 개수: {df['last_pymnt_d'].isna().sum()}")
-df = df[df['issue_d'].notna() & df['last_pymnt_d'].notna()]  # NaT 제거
+# Censored loans may legitimately have no last payment date. Keep them; T/E
+# are the survival labels and are validated below.
+df = df[df['issue_d'].notna()]
 
 
 # --------------------------------------------------
 # COVID‑19 노출 변수 정의
 #   - cut‑off 날짜 : 2020‑03‑01
-#   - 비‑부도(Charged Off/Default 아님) 대출  →  issue_d + term ≤ cut‑off
-#   - 부도 대출                              →  last_pymnt_d ≤ cut‑off
+#   - issue_d가 cut‑off 이전이고 cut‑off 시점에도 관찰 중인 대출을 1로 표시
 # --------------------------------------------------
 cutoff = pd.to_datetime("2020-03-01")
 
@@ -40,12 +42,15 @@ df["term"] = (
 # 만기일 = issue_d + term_m × 30일 (월 단위 근사)
 df["maturity_d"] = df["issue_d"] + pd.to_timedelta(df["term"] * 30, unit="D")
 
-# 부도(event==1)  →  마지막 상환일이 cutoff **이전(포함)** 이면 코로나 노출
-# 그 외            →  만기일이 cutoff **이전(포함)** 이면 코로나 노출
-df["covid_exposure"] = np.where(
-    df["E"] == 1,
-    df["last_pymnt_d"] >= cutoff,
-    df["maturity_d"]   >= cutoff
+# 부도(event==1)  →  마지막 상환일이 cutoff 이후(포함)면 cut‑off 시점에 관찰 중
+# 그 외            →  만기일이 cutoff 이후(포함)면 cut‑off 시점에 관찰 중
+df["covid_exposure"] = (
+    (df["issue_d"] <= cutoff)
+    & np.where(
+        df["E"] == 1,
+        df["last_pymnt_d"].fillna(cutoff) >= cutoff,
+        df["maturity_d"] >= cutoff,
+    )
 ).astype(int)
 
 # Calculate survival duration:
@@ -78,7 +83,8 @@ print(f"- COVID 노출 그룹: {df['covid_exposure'].sum()}")
 print(f"- issue_d < cutoff: {(df['issue_d'] < cutoff).sum()}")
 print(f"- 최소 issue_d: {df['issue_d'].min()}, 최대 issue_d: {df['issue_d'].max()}")
 
-df = df[df['covid_exposure'] == 1]
+# Keep both exposed and non-exposed vintages. The indicator is retained for
+# subgroup analysis; filtering to 1 would make the pre/post split impossible.
 X = df[features].copy()
 
 # --------------------------------------------------
@@ -200,8 +206,7 @@ for month in unique_months:
     # 특징 행렬 및 타깃 구성
     X_window = df_window[features]
     y_window = df_window[["T", "E"]]
-    y_lower = np.where(y_window["E"] == 1, y_window["T"], -np.inf)
-    y_upper = y_window["T"]
+    y_lower, y_upper = make_aft_bounds(y_window["T"], y_window["E"])
 
     # DMatrix 구성
     import xgboost as xgb
@@ -302,7 +307,6 @@ else:
 from lifelines.utils import concordance_index
 from sksurv.metrics import integrated_brier_score
 from sksurv.util import Surv
-from scipy.stats import norm
 import xgboost as xgb
 import numpy as np
 import pandas as pd
@@ -321,14 +325,6 @@ for i, month in enumerate(month_labels):
     X_window = X_window.copy()
     y_window = y_window.copy()
 
-    # C-index
-    cidx = concordance_index(
-        y_window["T"], 
-        -monthly_shap_dynamic[i].values @ X_window[monthly_shap_dynamic[i].index].T.values,  # linear SHAP proxy score
-        y_window["E"]
-    )
-    cindex_records.append({"issue_month": month, "c_index": cidx})
-
     # IBS (생존확률 기반)
     y_sksurv = Surv.from_arrays(event=y_window["E"].astype(bool), time=y_window["T"])
     # Use the model from last training iteration for prediction
@@ -336,8 +332,7 @@ for i, month in enumerate(month_labels):
     # But model_window is overwritten in the loop, so to use correct model, we can re-train or skip
     # For simplicity, use model_window from last iteration (month_labels[-1])
     # So we re-train here for each month to get model_window
-    y_lower = np.where(y_window["E"] == 1, y_window["T"], -np.inf)
-    y_upper = y_window["T"]
+    y_lower, y_upper = make_aft_bounds(y_window["T"], y_window["E"])
     dtrain_window = xgb.DMatrix(data=X_window, label=y_upper)
     dtrain_window.set_float_info("label_lower_bound", y_lower)
     dtrain_window.set_float_info("label_upper_bound", y_upper)
@@ -359,17 +354,23 @@ for i, month in enumerate(month_labels):
         num_boost_round=100
     )
     pred = model_window.predict(xgb.DMatrix(X_window))
+    # Use the model's predicted survival time, never a linear combination of
+    # SHAP values. The latter is an explanation artifact, not a risk score.
+    cidx = concordance_index(y_window["T"], pred, y_window["E"])
+    cindex_records.append({"issue_month": month, "c_index": cidx, "evaluation_scope": "in_sample_diagnostic"})
     sigma = params["aft_loss_distribution_scale"]
-    t_min = y_window["T"].min()
+    t_min = max(float(y_window["T"].min()), 1e-6)
     t_max = y_window["T"].max()
     times = np.linspace(t_min, t_max * 0.999, 50)
 
     estimate = np.zeros((len(pred), len(times)))
     for j, t in enumerate(times):
-        estimate[:, j] = 1 - norm.cdf(np.log(t), loc=np.log(pred), scale=sigma)
+        estimate[:, j] = aft_survival_probability(
+            pred, np.array([t]), scale=sigma, distribution=params["aft_loss_distribution"]
+        )[:, 0]
 
     ibs = integrated_brier_score(y_sksurv, y_sksurv, estimate, times)
-    ibs_records.append({"issue_month": month, "ibs": ibs})
+    ibs_records.append({"issue_month": month, "ibs": ibs, "evaluation_scope": "in_sample_diagnostic"})
 
 # Save results
 cindex_df = pd.DataFrame(cindex_records)
@@ -381,7 +382,6 @@ ibs_df.to_csv("../../reports/monthly_ibs.csv", index=False)
 # --------------------------------------------------
 # 7) 월별 누적위험함수 추정 (XGBoost AFT 기반)
 # --------------------------------------------------
-from scipy.stats import norm
 import xgboost as xgb
 
 aft_hazard_records = []
@@ -393,8 +393,7 @@ for i, month in enumerate(month_labels):
 
     X_window = df_window[features]
     y_window = df_window[["T", "E"]]
-    y_lower = np.where(y_window["E"] == 1, y_window["T"], -np.inf)
-    y_upper = y_window["T"]
+    y_lower, y_upper = make_aft_bounds(y_window["T"], y_window["E"])
 
     dtrain_window = xgb.DMatrix(data=X_window, label=y_upper)
     dtrain_window.set_float_info("label_lower_bound", y_lower)
@@ -421,13 +420,15 @@ for i, month in enumerate(month_labels):
 
     pred = model_window.predict(xgb.DMatrix(X_window))
     sigma = params["aft_loss_distribution_scale"]
-    t_min = y_window["T"].min()
+    t_min = max(float(y_window["T"].min()), 1e-6)
     t_max = y_window["T"].max()
     times = np.linspace(t_min, t_max * 0.999, 50)
 
     estimate = np.zeros((len(pred), len(times)))
     for j, t in enumerate(times):
-        estimate[:, j] = 1 - norm.cdf(np.log(t), loc=np.log(pred), scale=sigma)
+        estimate[:, j] = aft_survival_probability(
+            pred, np.array([t]), scale=sigma, distribution=params["aft_loss_distribution"]
+        )[:, 0]
 
     survival_mean = estimate.mean(axis=0)
     cumulative_hazard = -np.log(survival_mean)

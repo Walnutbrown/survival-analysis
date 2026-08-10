@@ -1,0 +1,6 @@
+train_through,test_month,n_train,n_test,c_index,c_index_baseline,evaluation_scope
+2019-01,2019-02,43530,35881,0.6078860224760102,0.5,out_of_time_next_vintage
+2019-02,2019-03,79411,36040,0.6102500986392103,0.5,out_of_time_next_vintage
+2019-03,2019-04,115451,43896,0.5921501773749281,0.5,out_of_time_next_vintage
+2019-04,2019-05,159347,45451,0.6065824344854971,0.5,out_of_time_next_vintage
+2019-05,2019-06,204798,41594,0.6284599306762988,0.5,out_of_time_next_vintage

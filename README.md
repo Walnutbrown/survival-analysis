@@ -18,9 +18,15 @@ The workflow compares a nonparametric Nelson–Aalen baseline with an XGBoost ac
 - **Feature engineering:** numeric conversion, missingness indicators, categorical handling, and feature-list generation.
 - **Models:** XGBoost AFT survival model plus Nelson–Aalen cumulative-hazard baseline.
 - **Monitoring:** monthly C-index, monthly IBS, cumulative hazard, hazard deltas, and month-by-month SHAP importance.
-- **Interpretation:** the saved outputs show that discrimination varies around the random-ranking region in some vintages; therefore the project avoids presenting the model as production-ready.
+- **Interpretation:** the first five next-vintage folds have C-index `0.592–0.628`,
+  above the 0.5 tie baseline, but mean IBS is slightly worse than a
+  Kaplan–Meier baseline. The project therefore presents ranking signal as a
+  diagnostic, not as a calibrated production model.
 
 ## Repository map
+
+`MODEL_CARD.md` records the label/censoring contract, the bounded out-of-time
+results, and the claims that remain out of scope.
 
 ```text
 data/
@@ -35,13 +41,16 @@ src/data/                        # dataset construction and feature engineering
 src/models/train_.py             # survival training and monthly evaluation
 src/models/visual.py             # diagnostic and hazard visualizations
 reports/
-├── monthly_cindex.csv
-├── monthly_ibs.csv
+├── monthly_cindex.csv         # historical in-sample diagnostic
+├── monthly_ibs.csv             # historical in-sample diagnostic
+├── monthly_cindex_oot.csv       # next-vintage C-index
+├── monthly_ibs_oot.csv          # next-vintage IBS
 ├── monthly_aft_cumulative_hazard.csv
 ├── monthly_na_delta.csv
 ├── monthly_shap_dynamic.csv
 ├── monthly_shap_dynamic_std.csv
 ├── monthly_top10_shap_longform.csv
+├── validation_run_2026-08-10.md
 └── figures/                     # selected visual outputs
 ```
 
@@ -49,19 +58,24 @@ reports/
 
 1. Obtain the Lending Club source data and place it in `data/raw/`.
 2. Run the data-preparation scripts under `src/data/`.
-3. Run `src/models/train_.py` to generate monthly evaluation reports.
+3. Run `src/models/evaluate_out_of_time.py` to generate the portfolio-facing
+   out-of-time reports. `src/models/train_.py` is retained for historical
+   figures; its C-index/IBS files are explicitly labeled as
+   `in_sample_diagnostic` and should not be used as generalisation claims.
 4. Open notebooks `01` through `03` from the repository root to inspect the workflow and reports.
 5. Run `src/models/visual.py` to render the saved diagnostics.
 
 Install the environment with `pip install -r requirements.txt`.
 
-The raw/intermediate files are excluded from GitHub because they are large loan-level datasets. The small report CSVs are committed so a reviewer can inspect the results without downloading the full data.
+The raw/intermediate files are excluded from GitHub because they are large loan-level datasets. The small report CSVs are committed so a reviewer can inspect the results without downloading the full data. The historical monthly files are explicitly marked `in_sample_diagnostic`; the OOT files include their train/test vintage and evaluation scope. If the OOT files are absent, no generalisation metric should be quoted.
 
 ## Limitations and next steps
 
 - Vintage-level metrics are volatile, so confidence intervals and bootstrap uncertainty should be added before making a lending decision.
 - The next iteration should include temporal holdout evaluation, competing-risks treatment, and explicit calibration plots.
-- Reproducibility would improve with a pinned lockfile and a single end-to-end command.
+- `evaluate_out_of_time.py` now provides the temporal holdout and Kaplan–Meier
+  IBS baseline; a pinned lockfile, full-period run, confidence intervals, and
+  calibration plots remain follow-up work.
 
 ## Portfolio signal
 

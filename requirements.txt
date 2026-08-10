@@ -2,6 +2,7 @@ jupyter
 numpy
 pandas
 scipy
+pyarrow
 matplotlib
 seaborn
 shap
